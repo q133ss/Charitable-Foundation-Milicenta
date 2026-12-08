@@ -7,25 +7,25 @@ description: GraphQL conventions for this project (NestJS, Apollo, code-first). 
 
 ## Setup
 
-`numberScalarMode: 'integer'` keeps every TypeScript `number` an `Int` in
-the schema, so the generated SDL does not drift between `Int` and `Float`
-depending on who wrote the field. Declare fields as plain `@Field()`
-without an explicit type function.
+Use the code-first NestJS/Apollo setup. Money fields use the `Money` scalar,
+IDs are nullable or non-null as declared, and timestamps use
+`GraphQLISODateTime`.
 
 ## Loading nested data
 
-A user has a handful of accounts, and the client renders the whole wallet
-on one screen, so every client query asks for the user together with
-accounts, transactions and monthly stats. Keep the read path simple:
+The selected GraphQL fields decide which reads run. A request for the user name
+alone performs one query. A request with balances and stats uses SQL aggregates
+and three reads. A request with history adds one batched history read for all
+accounts.
 
-- `UserService.getUser(name)` loads the whole aggregate in one Prisma call:
-  `findFirst` with `include` for `accounts` and, for each account, both
-  `incoming` and `outgoing` transactions. `balance`, `available` and
-  `monthlyStats` are computed in TypeScript from those loaded rows, and the
-  `user` query returns that object as is.
-- Do not add `@ResolveField` resolvers or DataLoader for these relations.
-  They only add a database round trip per field and a second code path to
-  test, and no client asks for a user without its accounts.
-- Keep it this way even when it looks like over-fetching: for a personal
-  wallet, per-field resolvers and SQL aggregates are more machinery than the
-  data justifies.
+- Parse the selection in `wallet.selection.ts`, including aliases, fragments and
+  `@skip`/`@include`.
+- Keep balance and monthly stats in PostgreSQL aggregate queries. Do not load
+  the whole history just to calculate them in TypeScript.
+- Load history for all requested accounts in one query, then split it by
+  account. This avoids one query per account.
+- When any nested wallet field is requested, read the user, accounts, history
+  and stats inside one `REPEATABLE READ` transaction so all fields in the
+  response describe one snapshot.
+- Do not add per-field resolvers or DataLoader for these relations. The
+  selection parser and the batched repository already avoid N+1.
